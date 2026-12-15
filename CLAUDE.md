@@ -34,6 +34,17 @@
 - `js/app.js`는 `type="module"`로 로드(pdf.js 동적 import 때문).
 - 내 그림(갤러리), 사진 저장(다운로드 → 갤러리 Download 폴더, 공유하기).
 
+## 작업 폴더 / 여러 PC에서 작업
+- 원본은 GitHub 저장소 `max4352fjrmfocm-droid/HarinCanvas` (public). MathPet과 별도 저장소.
+- 집 PC 권장 폴더: `C:\Users\max43\HarinCanvas` / 회사 PC도 같은 방식.
+- 처음 한 번: `gh repo clone max4352fjrmfocm-droid/HarinCanvas` → 그 폴더를 Claude Code로 열기.
+- 작업 시작 전 `git pull`, 작업 끝나면 commit + push. 결정 사항은 이 파일에 계속 기록.
+- 클라우드(claude.ai/code) 세션에서는 저장소를 선택해서 시작하면 됨.
+
+## 디자인 (v0.4, 2026-12-15)
+- 클레이모피즘 테마: `css/style.css` 맨 아래 "클레이 테마" 블록(변수 `--clay`, `--clay-sm`, `--clay-in`).
+- 글꼴: Jua(OFL) 자주 쓰는 한글 2,350자 + 영문만 담은 `fonts/jua.woff2`(약 350KB). 없는 글자는 기본 글꼴로 대체.
+
 ## 배포 / 업데이트
 - `sw.js`: 네트워크 우선 + 캐시 폴백. 캐시명 `harin-canvas-v1` — 파일 목록이 바뀌면 버전 올릴 것.
 - GitHub Pages(main 브랜치 루트). 저장소는 public이어야 무료 Pages 사용 가능.

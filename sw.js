@@ -1,13 +1,14 @@
 /* 오프라인 지원 + 자동 업데이트용 서비스 워커.
    전략: 네트워크 우선, 실패하면 캐시 → push만 하면 다음 실행 때 최신 파일 반영.
    파일 목록이 바뀌면 CACHE 버전을 올릴 것. */
-const CACHE = 'harin-canvas-v3';
+const CACHE = 'harin-canvas-v4';
 const FILES = [
   './',
   './index.html',
   './css/style.css',
   './js/templates.js',
   './js/app.js',
+  './fonts/jua.woff2',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

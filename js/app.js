@@ -1,6 +1,6 @@
 /* 하린이의 캔버스 — 그림 그리기 PWA (프레임워크·빌드 없음) */
 'use strict';
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const PI2 = Math.PI * 2;
