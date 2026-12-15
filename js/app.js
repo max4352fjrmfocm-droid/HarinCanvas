@@ -1,6 +1,6 @@
 /* 하린이의 캔버스 — 그림 그리기 PWA (프레임워크·빌드 없음) */
 'use strict';
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const PI2 = Math.PI * 2;
@@ -254,11 +254,14 @@ const PENS = [
   { id: 'hilite', name: '형광펜', alpha: .45, blend: 'multiply', draw(x, a, c, b, w, st, col) { lineStyle(x, col, w * 1.8, 'round'); quad(x, a, c, b); } },
   {
     id: 'spray', name: '스프레이', alpha: 1, draw(x, a, c, b, w, st, col) {
-      const len = Math.hypot(b.x - a.x, b.y - a.y), n = Math.ceil(6 + len / Math.max(1, w) * 16);
-      const R = w * 1.3, s = Math.max(1.3, w * .07); x.fillStyle = col;
+      // 굵기 = 분사 면적. 입자 크기는 늘 작게, 면적에 비례해 입자 수만 늘림
+      const R = w * 1.3, len = Math.hypot(b.x - a.x, b.y - a.y), k = doc ? docScale() : 1;
+      const n = Math.min(900, Math.ceil(6 + R * R / (k * k) * .012 + len * R / (k * k) * .03));
+      x.fillStyle = col;
       for (let i = 0; i < n; i++) {
         const t = Math.random(), ang = Math.random() * PI2, rr = R * Math.sqrt(Math.random());
-        x.fillRect(a.x + (b.x - a.x) * t + Math.cos(ang) * rr, a.y + (b.y - a.y) * t + Math.sin(ang) * rr, s, s);
+        const s = k * (1.1 + Math.random() * 1.1);
+        x.fillRect(a.x + (b.x - a.x) * t + Math.cos(ang) * rr - s / 2, a.y + (b.y - a.y) * t + Math.sin(ang) * rr - s / 2, s, s);
       }
     },
   },
@@ -333,6 +336,10 @@ wrap.addEventListener('pointerdown', onDown);
 wrap.addEventListener('pointermove', onMove);
 wrap.addEventListener('pointerup', onUp);
 wrap.addEventListener('pointercancel', onCancel);
+wrap.addEventListener('lostpointercapture', e => { if (S && e.pointerId === S.id) endInput(); });
+wrap.addEventListener('pointerleave', e => { if (S && e.pointerId === S.id && !e.buttons) endInput(); });
+// 캔버스 밖(슬라이더·버튼)을 누르면 남아 있던 획을 먼저 끝냄
+document.addEventListener('pointerdown', e => { if (S && !wrap.contains(e.target)) endInput(); }, true);
 wrap.addEventListener('contextmenu', e => e.preventDefault());
 
 function onDown(e) {
@@ -345,6 +352,7 @@ function onDown(e) {
     if (touches.size === 2) { startGesture(); return; }
     if (P.penOnly || touches.size > 1) return;
   }
+  if (S && (S.id === e.pointerId || !S.touch)) endInput();   // 끝나지 않은 획이 남아 있으면 정리
   if (S) return;
   try { wrap.setPointerCapture(e.pointerId); } catch { }
   startInput(e);
@@ -970,8 +978,14 @@ for (const s of Object.values(SL)) {
     const t = vert ? 1 - (e.clientY - r.top - 20) / (r.height - 40) : (e.clientX - r.left - 20) / (r.width - 40);
     s.set(s.fromT(clamp(t, 0, 1))); syncSliders(); updateSizePreview(); savePrefs();
   };
-  s.el.addEventListener('pointerdown', e => { s.el.setPointerCapture(e.pointerId); s.drag = true; upd(e); });
-  s.el.addEventListener('pointermove', e => { if (s.drag) upd(e); });
+  s.el.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    try { wrap.releasePointerCapture(e.pointerId); } catch { }
+    try { s.el.setPointerCapture(e.pointerId); } catch { }
+    s.drag = true; upd(e);
+  });
+  s.el.addEventListener('pointermove', e => { if (s.drag && e.buttons) upd(e); else s.drag = false; });
+  s.el.addEventListener('lostpointercapture', () => { s.drag = false; });
   s.el.addEventListener('pointerup', () => { s.drag = false; });
   s.el.addEventListener('pointercancel', () => { s.drag = false; });
 }
