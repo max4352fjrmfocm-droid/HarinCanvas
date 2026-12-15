@@ -1,6 +1,6 @@
 /* 하린이의 캔버스 — 그림 그리기 PWA (프레임워크·빌드 없음) */
 'use strict';
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const PI2 = Math.PI * 2;
@@ -650,6 +650,17 @@ function photoLines(im, W, H) {
   c.fillStyle = '#fff'; c.fillRect(0, 0, W, H);
   c.drawImage(im, ...containRect(im.width, im.height, W, H));
   const id = c.getImageData(0, 0, W, H), d = id.data, N = W * H;
+  // 이미 선 그림(색칠공부 도안)이면 진한 부분을 그대로 선으로 사용 → 깔끔한 한 줄 선
+  let white = 0;
+  for (let i = 0; i < N; i += 7) if (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11 > 225) white++;
+  if (white / (N / 7) > .55) {
+    for (let i = 0; i < N; i++) {
+      const l = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
+      d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 30; d[i * 4 + 3] = clamp((238 - l) * 2.1, 0, 255);
+    }
+    c.putImageData(id, 0, 0);
+    return cv;
+  }
   let g = new Float32Array(N);
   for (let i = 0; i < N; i++) g[i] = d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11;
   for (let pass = 0; pass < 2; pass++) {             // 흐리게 해서 잡티 줄이기
@@ -744,8 +755,11 @@ const DB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('harin-canvas', 1);
-      r.onupgradeneeded = () => { r.result.createObjectStore('meta', { keyPath: 'id' }); r.result.createObjectStore('data', { keyPath: 'id' }); };
+      const r = indexedDB.open('harin-canvas', 2);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        for (const n of ['meta', 'data', 'mytpl']) if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, { keyPath: 'id' });
+      };
       r.onsuccess = () => { this.db = r.result; res(); };
       r.onerror = () => rej(r.error);
     });
@@ -1015,23 +1029,117 @@ async function openGallery() {
   };
 }
 
-let tplCat = TEMPLATE_CATS[0];
-function openTemplates() {
-  const render = () => {
-    const list = TEMPLATES.filter(t => t.cat === tplCat);
+/* ---- 내 도안함: 태블릿 안(IndexedDB)에만 저장되는 개인 도안. 저장소(GitHub)에는 올라가지 않음 ---- */
+const MY = '⭐ 내 도안';
+let tplCat = null;
+async function myTplList() { try { return ((await DB.tx('mytpl', 'readonly', s => s.getAll())) || []).sort((a, b) => a.created - b.created); } catch { return []; } }
+
+/* 흰 여백 잘라내고 최대 1600px로 줄이기 */
+function trimToBlob(src, sw, sh) {
+  const k = Math.min(1, 1600 / Math.max(sw, sh));
+  const cv = mk(Math.round(sw * k), Math.round(sh * k)), c = cv.getContext('2d', { willReadFrequently: true });
+  c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(src, 0, 0, cv.width, cv.height);
+  const d = c.getImageData(0, 0, cv.width, cv.height).data, W = cv.width, H = cv.height;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
+    const j = (y * W + x) * 4;
+    if (d[j] * .3 + d[j + 1] * .59 + d[j + 2] * .11 < 200) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  }
+  if (x1 < 0) return toBlob(cv, 'image/jpeg', .9);
+  const pad = Math.round(Math.max(W, H) * .02);
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(W, x1 + pad); y1 = Math.min(H, y1 + pad);
+  const out = mk(x1 - x0, y1 - y0); out.getContext('2d').drawImage(cv, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  return toBlob(out, 'image/jpeg', .9);
+}
+let pdfjs = null;
+async function loadPdfJs() {
+  if (!pdfjs) {
+    pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url ?? location.href).href;
+  }
+  return pdfjs;
+}
+async function importFiles(files) {
+  let n = 0;
+  const save = async (blob, name) => { await DB.put('mytpl', { id: uid(), name, img: blob, created: Date.now() + n }); n++; };
+  for (const f of files) {
+    const base = f.name.replace(/\.[^.]+$/, '');
+    try {
+      if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+        const lib = await loadPdfJs();
+        const pdf = await lib.getDocument({ data: await f.arrayBuffer() }).promise;
+        for (let i = 1; i <= pdf.numPages; i++) {
+          toast(`📄 ${i} / ${pdf.numPages} 쪽 가져오는 중…`);
+          const page = await pdf.getPage(i), vp0 = page.getViewport({ scale: 1 });
+          const vp = page.getViewport({ scale: 1800 / Math.max(vp0.width, vp0.height) });
+          const cv = mk(Math.ceil(vp.width), Math.ceil(vp.height)), c = cv.getContext('2d');
+          c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height);
+          await page.render({ canvasContext: c, viewport: vp }).promise;
+          await save(await trimToBlob(cv, cv.width, cv.height), `${base} ${i}`);
+        }
+      } else {
+        const im = await blobImg(f);
+        await save(await trimToBlob(im, im.width, im.height), base);
+      }
+    } catch (err) { console.warn(err); toast(`${f.name} 은(는) 열 수 없어요`); }
+  }
+  return n;
+}
+async function useImageTemplate(blob, title) {
+  const url = URL.createObjectURL(blob), im = await blobImg(blob);
+  const mode = await modal(`<h2>${title}</h2><img class="exp" src="${url}"><p>어떻게 할까요?</p>`,
+    [{ label: '🖍️ 색칠하기', value: 'color', cls: 'pink' }, { label: '✏️ 흐리게 깔고 따라 그리기', value: 'trace', cls: 'pink' }, { label: '취소', value: null, cls: 'gray' }]);
+  URL.revokeObjectURL(url);
+  if (!mode) return;
+  closeOverlay();
+  toast('도안을 펼치고 있어요…');
+  await createDoc({ paper: 'white', orient: im.width >= im.height ? 'l' : 'p', tpl: { kind: 'photo', mode, step: 0, hidden: false }, photo: blob });
+  selectTool(mode === 'color' ? 'fill' : P.lastPen);
+  if (mode === 'color') toast('🪣 채우기로 쓱쓱 색칠해 봐요');
+}
+
+async function openTemplates() {
+  const mine = await myTplList();
+  if (!tplCat) tplCat = mine.length ? MY : TEMPLATE_CATS[0];
+  const render = async () => {
+    ovURLs.forEach(u => URL.revokeObjectURL(u)); ovURLs = [];
+    let grid;
+    if (tplCat === MY) {
+      const items = await myTplList();
+      grid = `<button class="card photo" data-a="import"><span class="big">📥</span><span class="nm">도안 추가하기</span><span class="sub">색칠공부 PDF·그림·사진을<br>한 번에 여러 개 넣을 수 있어요</span></button>` +
+        items.map(m => { const u = URL.createObjectURL(m.img); ovURLs.push(u); return `<div class="card" data-my="${m.id}"><img src="${u}" alt=""><span class="nm">${m.name}</span><button class="del" data-mydel="${m.id}">🗑</button></div>`; }).join('');
+    } else {
+      grid = TEMPLATES.filter(t => t.cat === tplCat).map(t => `<button class="card" data-tpl="${t.id}"><img src="${svgURL(tplSVG(t, t.steps.length - 1))}" alt=""><span class="nm">${t.name}</span><span class="sub">${t.steps.length}단계 따라 그리기</span></button>`).join('');
+    }
     ov.innerHTML = `<div class="ov-head"><h2>📚 도안 고르기</h2><button class="ov-close" data-a="close">✕</button></div>
-      <div class="tabs">${TEMPLATE_CATS.map(c => `<button data-cat="${c}" class="${c === tplCat ? 'on' : ''}">${c}</button>`).join('')}<button data-cat="사진" class="${tplCat === '사진' ? 'on' : ''}">📷 내 사진</button></div>
-      <div class="grid">${tplCat === '사진'
-        ? `<button class="card photo" data-a="photo"><span class="big">📷</span><span class="nm">사진·그림 불러오기</span><span class="sub">좋아하는 캐릭터 그림을 골라<br>색칠공부나 따라 그리기로 만들어요</span></button>`
-        : list.map(t => `<button class="card" data-tpl="${t.id}"><img src="${svgURL(tplSVG(t, t.steps.length - 1))}" alt=""><span class="nm">${t.name}</span><span class="sub">${t.steps.length}단계</span></button>`).join('')}</div>`;
+      <div class="tabs">${[MY, ...TEMPLATE_CATS].map(c => `<button data-cat="${c}" class="${c === tplCat ? 'on' : ''}">${c}</button>`).join('')}</div>
+      <div class="grid">${grid}</div>`;
   };
-  render();
+  await render();
   ov.classList.remove('hidden');
   ov.onclick = async e => {
-    const cat = e.target.closest('[data-cat]'); if (cat) { tplCat = cat.dataset.cat; render(); return; }
+    const cat = e.target.closest('[data-cat]'); if (cat) { tplCat = cat.dataset.cat; await render(); return; }
     const a = e.target.closest('[data-a]');
     if (a && a.dataset.a === 'close') { closeOverlay(); return; }
-    if (a && a.dataset.a === 'photo') { $('#file-photo').value = ''; $('#file-photo').click(); return; }
+    if (a && a.dataset.a === 'import') {
+      const inp = $('#file-photo'); inp.value = '';
+      inp.onchange = async () => {
+        const files = [...inp.files]; if (!files.length) return;
+        const n = await importFiles(files);
+        toast(n ? `도안 ${n}개를 넣었어요! ⭐` : '넣은 도안이 없어요');
+        if (!ov.classList.contains('hidden')) await render();
+      };
+      inp.click(); return;
+    }
+    const del = e.target.closest('[data-mydel]');
+    if (del) {
+      e.stopPropagation();
+      const ok = await modal('<h2>이 도안을 뺄까요?</h2><p>도안함에서만 빠지고, 그린 그림은 남아요.</p>', [{ label: '아니요', value: null, cls: 'gray' }, { label: '뺄래요', value: 1, cls: 'pink' }]);
+      if (ok) { await DB.del('mytpl', del.dataset.mydel); await render(); }
+      return;
+    }
+    const my = e.target.closest('[data-my]');
+    if (my) { const rec = await DB.get('mytpl', my.dataset.my); if (rec) await useImageTemplate(rec.img, rec.name); return; }
     const c = e.target.closest('[data-tpl]'); if (!c) return;
     const T = tplById(c.dataset.tpl);
     const mode = await modal(`<h2>${T.name}</h2><img class="tplbig" src="${svgURL(tplSVG(T, T.steps.length - 1))}"><p>어떻게 할까요?</p>`,
@@ -1043,22 +1151,6 @@ function openTemplates() {
     else { selectTool(P.lastPen); toast('분홍색 선을 따라 그려요 ✏️'); }
   };
 }
-$('#file-photo').addEventListener('change', async e => {
-  const f = e.target.files[0]; if (!f) return;
-  let im;
-  try { im = await blobImg(f); } catch { toast('이 사진은 열 수 없어요'); return; }
-  const s = Math.min(1, 1920 / Math.max(im.width, im.height)), cv = mk(Math.round(im.width * s), Math.round(im.height * s));
-  cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
-  const blob = await toBlob(cv, 'image/jpeg', .9), url = URL.createObjectURL(blob);
-  const mode = await modal(`<h2>사진으로 도안 만들기</h2><img class="exp" src="${url}"><p>어떻게 쓸까요?</p>`,
-    [{ label: '🖍️ 선만 뽑아서 색칠하기', value: 'color', cls: 'pink' }, { label: '✏️ 흐리게 깔고 따라 그리기', value: 'trace', cls: 'pink' }, { label: '취소', value: null, cls: 'gray' }]);
-  URL.revokeObjectURL(url);
-  if (!mode) return;
-  closeOverlay();
-  toast('도안을 만들고 있어요…');
-  await createDoc({ paper: 'white', orient: cv.width >= cv.height ? 'l' : 'p', tpl: { kind: 'photo', mode, step: 0, hidden: false }, photo: blob });
-  selectTool(mode === 'color' ? 'fill' : P.lastPen);
-});
 
 async function colorPicker() {
   let [h, s, v] = hexToHsv(P.color);
