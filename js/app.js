@@ -1,6 +1,6 @@
 /* 하린이의 캔버스 — 그림 그리기 PWA (프레임워크·빌드 없음) */
 'use strict';
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const PI2 = Math.PI * 2;
@@ -709,14 +709,19 @@ async function renderTemplate() {
     const im = await blobImg(doc.photo);
     if (t.mode === 'color') layers.line = photoLines(im, W, H);
     else { const cv = mk(W, H); cv.getContext('2d').drawImage(im, ...containRect(im.width, im.height, W, H)); layers.guide = [cv]; }
+  } else if (t && t.kind === 'mine' && doc.photo) {      // 따라 그린 내 선 → 색칠공부 선
+    const im = await blobImg(doc.photo), cv = mk(W, H);
+    cv.getContext('2d').drawImage(im, 0, 0, W, H); layers.line = cv;
   }
   if (my !== tplToken) return;
   lx.clearRect(0, 0, W, H); gx.clearRect(0, 0, W, H);
   if (layers.line) lx.drawImage(layers.line, 0, 0);
   for (const g of layers.guide) gx.drawImage(g, 0, 0);
-  cvGuide.style.opacity = t && t.hidden ? 0 : (t && t.kind === 'photo' ? .38 : .65);
+  applyGuideOpacity();
   updateStepbar();
 }
+const guideOp = t => t.op != null ? t.op : (t.kind === 'photo' ? .38 : .65);
+function applyGuideOpacity() { const t = doc.tpl; cvGuide.style.opacity = !t || t.hidden ? 0 : guideOp(t); }
 
 function updateStepbar() {
   const sb = $('#stepbar'), t = doc && doc.tpl;
@@ -728,8 +733,13 @@ function updateStepbar() {
     h += `<div class="stxt"><b>${t.step + 1} / ${n}</b>${T.steps[t.step][0]}</div>`;
     h += t.step < n - 1 ? `<button data-a="next" class="pink">다음 ▶</button>` : `<button data-a="done" class="pink">다 했어요! 🎉</button>`;
   } else if (t.mode === 'trace') h += `<div class="stxt">✏️ 흐린 그림을 따라 그려요</div>`;
+  else if (t.kind === 'mine') h += `<div class="stxt">🖍️ 내가 그린 선 안에 색칠해요</div>`;
   else h += `<div class="stxt">🖍️ 색칠해요 · 🪣 채우기도 써 봐요</div>`;
-  if (t.mode === 'trace') h += `<button data-a="eye">${t.hidden ? '👀 보기' : '🙈 숨기기'}</button>`;
+  if (t.mode === 'trace') {
+    h += `<label class="opwrap" title="도안 진하기"><span>흐리게</span><input type="range" id="guide-op" min="8" max="95" value="${Math.round(guideOp(t) * 100)}"><span>진하게</span></label>`;
+    h += `<button data-a="eye">${t.hidden ? '👀 보기' : '🙈 숨기기'}</button>`;
+    h += `<button data-a="tocolor" class="pink">🖍️ 색칠하기로</button>`;
+  }
   h += `<button data-a="remove" title="도안 빼기">✕</button>`;
   sb.innerHTML = h; sb.classList.remove('hidden');
 }
@@ -740,13 +750,43 @@ $('#stepbar').addEventListener('click', async e => {
   else if (a === 'next') { t.step++; t.hidden = false; sound('pop'); }
   else if (a === 'done') { t.hidden = true; sound('yay'); toast('와! 정말 잘 그렸어요 🎉'); }
   else if (a === 'eye') t.hidden = !t.hidden;
+  else if (a === 'tocolor') { await traceToColor(); return; }
   else if (a === 'remove') {
     const ok = await modal('<h2>도안을 뺄까요?</h2><p>내가 그린 그림은 그대로 남아요.</p>', [{ label: '아니요', value: null, cls: 'gray' }, { label: '뺄래요', value: 1, cls: 'pink' }]);
     if (!ok) return;
+    if (t.kind === 'mine') {                     // 내가 그린 선은 그림으로 되돌려 놓기
+      px.save(); px.globalCompositeOperation = 'destination-over'; px.drawImage(cvLine, 0, 0); px.restore();
+      finishChange([0, 0, doc.w, doc.h]);
+    }
     doc.tpl = null;
   }
   markDirty(); await renderTemplate();
 });
+
+$('#stepbar').addEventListener('input', e => {
+  if (e.target.id !== 'guide-op' || !doc.tpl) return;
+  doc.tpl.op = e.target.value / 100; doc.tpl.hidden = false;
+  applyGuideOpacity(); markDirty();
+  const eye = $('#stepbar [data-a="eye"]'); if (eye) eye.textContent = '🙈 숨기기';
+});
+
+/* 따라 그리기 → 색칠하기: 아이가 그린 선을 맨 위 '선' 층으로 올려서 채우기 벽으로 사용 */
+async function traceToColor() {
+  const d = px.getImageData(0, 0, doc.w, doc.h).data;
+  let ink = 0;
+  for (let i = 3; i < d.length; i += 64) if (d[i] > 100 && ++ink > 40) break;
+  if (ink <= 40) { toast('먼저 흐린 선을 따라 그려 주세요 ✏️'); return; }
+  const ok = await modal('<h2>🖍️ 색칠하기로 바꿀까요?</h2><p>하린이가 그린 선이 맨 위로 올라가서<br>색칠해도 선이 가려지지 않아요.<br>흐린 도안은 사라져요.</p>',
+    [{ label: '아니요', value: null, cls: 'gray' }, { label: '바꿀래요', value: 1, cls: 'pink' }]);
+  if (!ok) return;
+  doc.photo = await toBlob(cvPaint);
+  doc.tpl = { kind: 'mine', mode: 'color', step: 0, hidden: false };
+  px.clearRect(0, 0, doc.w, doc.h); bx.clearRect(0, 0, doc.w, doc.h);
+  U.undo = []; U.redo = []; U.bytes = 0; updateUndoBtns();
+  await renderTemplate();
+  selectTool('fill'); markDirty(); sound('yay');
+  toast('🪣 선 안쪽을 눌러서 색칠해 봐요');
+}
 
 /* =========================================================
    저장 (IndexedDB: meta = 목록/썸네일, data = 그림 원본)
