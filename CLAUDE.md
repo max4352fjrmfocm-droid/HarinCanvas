@@ -47,3 +47,8 @@
 - 도안 추가(계절·명절, 탈것, 바다 친구)
 - 레이어(배경/그림 분리), 그림 다시보기(타임랩스)
 - 효과음 다양화
+
+## 디자인 스킬 (2026-12-15)
+- UI/UX Pro Max 스킬(ui-ux-pro-max-cli 2.15.0, nextlevelbuilder) 프로젝트 설치: `.claude/skills/` (ui-ux-pro-max, design, design-system, ui-styling, brand, banner-design, slides).
+- 검색 예: `python3 .claude/skills/ui-ux-pro-max/scripts/search.py "kids drawing app" --design-system -f markdown`
+- 업데이트: `npx ui-ux-pro-max-cli update` (외부 패키지이므로 업데이트 전 변경 내용 확인).
